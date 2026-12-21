@@ -4106,7 +4106,7 @@ made for the game in Dolphin works here and a dump made here suits a pack for Do
   to the built pack's copy, as if the pack had no picture for that texture; where a draw reads
   the texture without smoothing, to the game's own (see *HD texture pack*).
 - **A pack is a stranger's files**, so what one picture may cost is bounded before anything is
-  decoded (`community::Limits`): at most 16 times its texture each way, 4096 by 4096 texels
+  decoded (`community::Limits`): at most 64 times its texture each way, 4096 by 4096 texels
   (the game's largest texture is 512 by 512), the GPU's largest side, and a file of 96 MiB,
   asked of the file system before the file is read. A PNG's rows are decoded into the buffer
   they stay in. The loading threads read far faster than a frame takes copies in, so all they

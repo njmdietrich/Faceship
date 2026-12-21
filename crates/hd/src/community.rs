@@ -72,9 +72,9 @@ pub const MAX_SIDE: u32 = 16384;
 /// times its side. A small file can claim far more than it holds.
 pub const MAX_TEXELS: u64 = 1 << 24;
 
-/// How many times larger than the texture it stands for a picture may be, each way: more is no
-/// sharper on any screen, and a pack is a stranger's file.
-pub const MAX_SCALE: u32 = 16;
+/// Maximum replacement scale on each axis. Small effects can have high-resolution
+/// replacements, still subject to the absolute dimension, texel and file size limits.
+pub const MAX_SCALE: u32 = 64;
 
 /// Largest file read, in bytes: a picture of [`MAX_TEXELS`] with every level, uncompressed, is
 /// under 90 MiB.
@@ -935,8 +935,8 @@ mod tests {
         assert_eq!((picture.width, picture.height, picture.levels.len()), (4096, 4096, 13));
         assert!(picture.levels[12] == [77; 4]);
         // The same file for a smaller texture, or a GPU that holds less, is not decoded at all.
-        let refused = read(&path, &Limits { original: Some((128, 128)), ..limits });
-        assert_eq!(refused, Err("a picture of 4096x4096, larger than 16 times the 128x128 texture it stands for".to_string()));
+        let refused = read(&path, &Limits { original: Some((32, 32)), ..limits });
+        assert_eq!(refused, Err("a picture of 4096x4096, larger than 64 times the 32x32 texture it stands for".to_string()));
         assert!(read(&path, &Limits { max_side: 2048, ..limits }).is_err_and(|why| why.contains("2048 a side")));
         // A file too large to be a picture is not read: this one claims 97 MiB without holding them.
         let huge = dir.join("tex1_512x512_0000000000000002_6.png");
@@ -957,9 +957,23 @@ mod tests {
         assert!(read_png(&claims).is_err_and(|why| why.starts_with("a picture of 16384x16384, larger than")));
         let any = |w, h| Limits::ANY.refuses(w, h).is_none();
         assert!(!any(4097, 4096) && any(4096, 4096) && any(16384, 1024) && !any(16384, 1025) && !any(0, 4));
-        // As large as sixteen times the texture each way, and no larger.
-        let for_8x4 = Limits { original: Some((8, 4)), max_side: 16384 };
-        assert!(for_8x4.refuses(128, 64).is_none() && for_8x4.refuses(129, 64).is_some() && for_8x4.refuses(8, 65).is_some());
+    }
+
+    #[test]
+    fn replacement_scale_is_limited_to_64_on_each_axis() {
+        let limits = Limits { original: Some((8, 4)), ..Limits::ANY };
+        assert_eq!(limits.refuses(512, 256), None);
+        assert!(limits.refuses(513, 256).is_some());
+        assert!(limits.refuses(512, 257).is_some());
+    }
+
+    #[test]
+    fn a_1024_square_dds_can_replace_a_32_square_effect() {
+        let limits = Limits { original: Some((32, 32)), ..Limits::ANY };
+        let blocks = vec![0; 256 * 256 * 8]; // 4x4 texels per BC1 block
+        let bytes = dds(1024, 1024, 1, b"DXT1", None, &blocks);
+        let picture = read_dds_within(&bytes, &limits).unwrap();
+        assert_eq!((picture.width, picture.height), (1024, 1024));
     }
 
     #[test]
