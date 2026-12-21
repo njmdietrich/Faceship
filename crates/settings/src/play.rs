@@ -282,6 +282,24 @@ mod tests {
     }
 
     #[test]
+    fn recenter_defaults_to_free_r3_and_round_trips() {
+        use crate::{GamepadBind::Button, InputBind::Mouse, MouseButton, PadButton};
+        let read = |s: &str| Settings::from_toml(&format!("version = 2\n[input]\n{s}")).unwrap();
+        assert_eq!(read("").input.recenter_button.0, Some(Button(PadButton::RightThumb)));
+        for old in ["fast_forward_button = 'Button:RightThumb'", "[input.gamepad]\nc = 'Button:RightThumb'"] {
+            assert_eq!(read(old).input.recenter_button.0, None);
+        }
+        let custom = read("recenter_button = 'Button:LeftPaddle1'\nrecenter_key = 'Mouse:Extra1'");
+        assert_eq!(custom.input.recenter_button.0, Some(Button(PadButton::LeftPaddle1)));
+        assert_eq!(custom.input.recenter_key.0, Some(Mouse(MouseButton::Extra1)));
+        let cleared = read("recenter_button = ''");
+        assert_eq!(cleared.input.recenter_button.0, None);
+        for settings in [custom, cleared] {
+            assert_eq!(Settings::from_toml(&settings.to_toml().unwrap()).unwrap(), settings);
+        }
+    }
+
+    #[test]
     fn fast_forward_has_a_speed_and_an_input_on_each_device() {
         let settings = Settings::from_toml("version = 2\n").unwrap();
         assert_eq!(settings.play.fast_forward_speed, 4);

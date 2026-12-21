@@ -1806,6 +1806,9 @@ pub struct InputSettings {
     /// a key or mouse button, and a gamepad input.
     pub fast_forward_key: Bound<InputBind>,
     pub fast_forward_button: Bound<GamepadBind>,
+    /// Return the first player's virtual pointer to the centre.
+    pub recenter_key: Bound<InputBind>,
+    pub recenter_button: Bound<GamepadBind>,
 }
 
 impl InputSettings {
@@ -1843,6 +1846,8 @@ impl Default for InputSettings {
             sensor_bar: SensorBar::Below,
             keyboard: bindings::default_keyboard(),
             gamepad: bindings::default_gamepad(),
+            recenter_key: Bound(None),
+            recenter_button: Bound(Some(GamepadBind::Button(PadButton::RightThumb))),
             fast_forward_key: Bound(Some(InputBind::Key(Key::Backquote))),
             // The left stick's click, which no action has: held on its own (pressed with the
             // right one it opens the settings menu instead).
@@ -1867,18 +1872,23 @@ impl InputSettings {
         self.rumble_strength = fix(self.rumble_strength, 0.1, 1.0, 1.0);
         self.motion_speed = fix(self.motion_speed, 0.25, 4.0, 1.0);
         self.wii_remote_sensitivity = fix(self.wii_remote_sensitivity, 0.5, 2.0, 1.0);
-        self.keep_fast_forward_apart();
+        self.keep_shortcuts_apart();
     }
 
-    /// One input does one thing: a fast-forward input that an action has as well (a file from
-    /// before fast-forward, whose player had bound its default key; a page put back to its
-    /// defaults) is given up, and the action keeps it.
-    pub fn keep_fast_forward_apart(&mut self) {
+    /// Gameplay takes priority over shortcuts. Preserve existing fast-forward assignments
+    /// when loading a file from before recentering was configurable.
+    pub fn keep_shortcuts_apart(&mut self) {
         if self.fast_forward_key.0.is_some_and(|key| self.keyboard.user_of(key).is_some()) {
             self.fast_forward_key.0 = None;
         }
         if self.fast_forward_button.0.is_some_and(|button| self.gamepad.user_of(button).is_some()) {
             self.fast_forward_button.0 = None;
+        }
+        if self.recenter_key.0.is_some_and(|k| self.keyboard.user_of(k).is_some() || self.fast_forward_key.0 == Some(k)) {
+            self.recenter_key.0 = None;
+        }
+        if self.recenter_button.0.is_some_and(|b| self.gamepad.user_of(b).is_some() || self.fast_forward_button.0 == Some(b)) {
+            self.recenter_button.0 = None;
         }
     }
 

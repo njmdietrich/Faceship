@@ -1553,8 +1553,30 @@ mod tests {
     /// strength, the real Wii Remote's switch, its sensor bar and its pointer speed, the second
     /// player, the pointer's source, and the pointer speed, two dead zones, the inverted pointer
     /// and the trigger threshold, and pointing by turning, its speed, the touchpad, the shake and
-    /// the tilt.
-    const FIRST_BINDING: usize = 18;
+    /// the tilt. The two recenter rows precede the Wii actions.
+    const RECENTER_PAD: usize = 18;
+    const FIRST_BINDING: usize = RECENTER_PAD + 2;
+
+    #[test]
+    fn recenter_takes_a_paddle_from_the_controls_page() {
+        let mut menu = menu(false, "recenter");
+        let current = Settings::default();
+        let mut at = Instant::now();
+        menu.start_on(Tab::Controls);
+        open(&mut menu, &mut at, &current);
+        press(&mut menu, ACCEPT, &mut at, &current);
+        for _ in 0..RECENTER_PAD {
+            press(&mut menu, DOWN, &mut at, &current);
+        }
+        press(&mut menu, ACCEPT, &mut at, &current);
+        assert_eq!(menu.screen.capture.as_ref().and_then(|c| c.shortcut), Some(settings::Shortcut::Recenter));
+        let mut pad = sb4_input::Pad::default();
+        pad.set_button(PadButton::LeftPaddle1, true);
+        let update = menu.update(Nav::default(), at, &World { pad: Some(pad), ..world(&current) });
+        assert!(menu.screen.capture.is_none());
+        assert_eq!(menu.settings.input.recenter_button.0, Some(GamepadBind::Button(PadButton::LeftPaddle1)));
+        assert_eq!(changes(&update).len(), 1);
+    }
 
     #[test]
     fn a_binding_is_taken_from_the_keyboard_and_from_the_gamepad() {
@@ -2385,12 +2407,17 @@ mod tests {
                 }
             }
 
-            // The binding prompt for each action from either device, and for fast-forward.
+            // The binding prompt for each action from either device, and for both shortcuts.
             for action in Action::ALL {
-                for (kind, fast_forward) in [(settings::CaptureKind::Keyboard, false), (settings::CaptureKind::Gamepad, false), (settings::CaptureKind::Gamepad, true)] {
+                for (kind, shortcut) in [
+                    (settings::CaptureKind::Keyboard, None),
+                    (settings::CaptureKind::Gamepad, None),
+                    (settings::CaptureKind::Gamepad, Some(settings::Shortcut::FastForward)),
+                    (settings::CaptureKind::Gamepad, Some(settings::Shortcut::Recenter)),
+                ] {
                     reset(&mut menu);
                     menu.start_on(Tab::Controls);
-                    menu.screen.capture = Some(Capture { kind, action, slot: Slot::Main, started: menu.start.elapsed().as_secs_f64() + 1000.0, armed: false, fresh: true, fast_forward });
+                    menu.screen.capture = Some(Capture { kind, action, slot: Slot::Main, started: menu.start.elapsed().as_secs_f64() + 1000.0, armed: false, fresh: true, shortcut });
                     found.extend(watched(&mut menu, ASPECTS[0], &format!("{name}, binding {action:?} by {kind:?}"), &mut seen));
                 }
             }

@@ -1049,6 +1049,10 @@ impl Art {
                 };
                 art.letters.write(to, text, center, cap * if text.len() > 1 { 0.74 } else { 1.0 }, cap * 1.5, art.ink);
             }),
+            (_, B::LeftPaddle1) => self.key(("LP1", None), self.cell.0, 0.62),
+            (_, B::LeftPaddle2) => self.key(("LP2", None), self.cell.0, 0.62),
+            (_, B::RightPaddle1) => self.key(("RP1", None), self.cell.0, 0.62),
+            (_, B::RightPaddle2) => self.key(("RP2", None), self.cell.0, 0.62),
             (_, B::DPadUp) => self.original(Wii::DpadUp),
             (_, B::DPadDown) => self.original(Wii::DpadDown),
             // The game has the D-pad with its up arm lit: turned, it is the other two.

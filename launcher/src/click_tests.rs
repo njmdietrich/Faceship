@@ -1756,6 +1756,22 @@ fn audio_page_sliders_and_switches_work() {
 }
 
 #[test]
+fn controls_page_binds_and_clears_recenter() {
+    let mut h = Harness::new("recenter");
+    h.open_settings(Tab::Controls);
+    h.click(Id::new("recenter_key"));
+    let v = InputBind::Key(sb4_settings::Key::KeyV);
+    h.state.update_capture(h.time, &[v], &mut h.pads);
+    assert_eq!(h.state.settings.input.recenter_key.0, Some(v));
+    h.frame(vec![]);
+    let pos = h.rect(Id::new("recenter_button")).center();
+    for pressed in [true, false] {
+        h.frame(vec![Event::PointerButton { pos, button: PointerButton::Secondary, pressed, modifiers: Default::default() }]);
+    }
+    assert_eq!(h.state.settings.input.recenter_button.0, None);
+}
+
+#[test]
 fn controls_page_binds_clears_and_resets() {
     let mut h = Harness::new("controls");
     h.open_settings(Tab::Controls);
@@ -1854,22 +1870,29 @@ fn controls_page_binds_clears_and_resets() {
         h.frame(vec![]);
     };
     pull(&mut h, 600.0);
+    h.state.settings.input.recenter_key.0 = Some(v);
+    h.state.settings.input.recenter_button.0 = None;
     h.click(Id::new("reset_keys"));
+    assert_eq!(h.state.settings.input.recenter_key.0, None);
+    assert_eq!(h.state.settings.input.recenter_button.0, None);
     assert_eq!(
         h.state.settings.input.keyboard,
         Settings::default().input.keyboard
     );
     assert_eq!(h.state.settings.input.gamepad.get(Action::Z), None);
     h.click(Id::new("reset_pad"));
+    assert_eq!(h.state.settings.input.recenter_button, Settings::default().input.recenter_button);
     assert_eq!(
         h.state.settings.input.gamepad,
         Settings::default().input.gamepad
     );
 
-    // Swap A and B (back up the page): the pad's bottom and right buttons change places, and
-    // back.
+    // Resetting the gamepad removes the missing-binding warning and moves the rows.
+    for _ in 0..30 {
+        h.frame(vec![]);
+    }
+    // Swap A and B just above the reset buttons, then swap back.
     use sb4_settings::{GamepadBind, PadButton};
-    pull(&mut h, -600.0);
     h.click(Id::new("swap_ab"));
     assert_eq!(h.state.settings.input.gamepad.get(Action::A), Some(GamepadBind::Button(PadButton::East)));
     assert_eq!(h.state.settings.input.gamepad.alt(Action::B), Some(GamepadBind::Button(PadButton::South)));
@@ -2946,7 +2969,7 @@ fn sweep_states(h: &mut Harness) -> Vec<Short> {
     let time = h.time;
     h.state.start_capture(CaptureKind::Gamepad, Action::A, time);
     if let Some(capture) = &mut h.state.capture {
-        capture.fast_forward = true;
+        capture.shortcut = Some(sb4_look::settings::Shortcut::FastForward);
     }
     found.extend(look_at(h, "Binding fast-forward", At::Page(Tab::Game, &[])));
     for in_background in [InBackground::Pause, InBackground::Mute] {

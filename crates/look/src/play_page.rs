@@ -3,7 +3,7 @@
 //! game.
 
 use crate::page;
-use crate::settings::{CaptureKind, Host, Pages};
+use crate::settings::{CaptureKind, Host, Pages, Shortcut};
 use crate::ui::widgets::{self, BindState, Rows};
 use crate::ui::{Cx, Sfx, color};
 use egui::{Id, Rect, Ui, vec2};
@@ -83,31 +83,37 @@ impl Pages<'_> {
         if let Some(i) = page::choice_row(ui, cx, rows, "Speed", "fast_forward_speed", &labels, current, true) {
             play.fast_forward_speed = FAST_FORWARD_SPEEDS[i];
         }
-        self.fast_forward_input(ui, cx, rows, host, CaptureKind::Keyboard);
-        self.fast_forward_input(ui, cx, rows, host, CaptureKind::Gamepad);
+        self.shortcut_input(ui, cx, rows, host, Shortcut::FastForward, CaptureKind::Keyboard);
+        self.shortcut_input(ui, cx, rows, host, Shortcut::FastForward, CaptureKind::Gamepad);
         rows.note(ui, cx, "Held, the game runs that much faster: through cutscenes, text and anything else.", color::FAINT);
         rows.note(ui, cx, "In a headset, hold the left controller's stick down.", color::FAINT);
     }
 
-    /// A row with the fast-forward input of one device: a click (or Select) asks for another,
+    /// A row with a shortcut input of one device: a click (or Select) asks for another,
     /// a right click clears it.
-    fn fast_forward_input(&mut self, ui: &Ui, cx: &Cx, rows: &mut Rows, host: &Host, device: CaptureKind) {
+    pub(crate) fn shortcut_input(&mut self, ui: &Ui, cx: &Cx, rows: &mut Rows, host: &Host, shortcut: Shortcut, device: CaptureKind) {
         let s = cx.s;
         let input = &self.settings.input;
         let (name, id, label, held) = match device {
             CaptureKind::Keyboard => {
-                let bind = input.fast_forward_key.0;
-                ("Hold on the keyboard", "fast_forward_key", bind.map(|b| b.label()).unwrap_or_default(), bind.is_some_and(|b| host.held.contains(&b)))
+                let (name, id, bind) = match shortcut {
+                    Shortcut::FastForward => ("Hold on the keyboard", "fast_forward_key", input.fast_forward_key.0),
+                    Shortcut::Recenter => ("Keyboard and mouse", "recenter_key", input.recenter_key.0),
+                };
+                (name, id, bind.map(|b| b.label()).unwrap_or_default(), bind.is_some_and(|b| host.held.contains(&b)))
             }
             CaptureKind::Gamepad => {
-                let bind = input.fast_forward_button.0;
+                let (name, id, bind) = match shortcut {
+                    Shortcut::FastForward => ("Hold on the gamepad", "fast_forward_button", input.fast_forward_button.0),
+                    Shortcut::Recenter => ("Gamepad", "recenter_button", input.recenter_button.0),
+                };
                 let held = bind.is_some_and(|b| host.pad.is_held(b, input.trigger_threshold));
-                ("Hold on the gamepad", "fast_forward_button", bind.map(|b| b.label_for(host.pad.kind())).unwrap_or_default(), held)
+                (name, id, bind.map(|b| b.label_for(host.pad.kind())).unwrap_or_default(), held)
             }
         };
         let control = rows.labeled(ui, cx, name, true);
         let pressed = rows.keys().is_some_and(|k| k.select);
-        let listening = self.capture.as_ref().is_some_and(|c| c.fast_forward && c.kind == device);
+        let listening = self.capture.as_ref().is_some_and(|c| c.shortcut == Some(shortcut) && c.kind == device);
         let state = if listening {
             BindState::Listening
         } else if held {
@@ -121,11 +127,14 @@ impl Pages<'_> {
             if pressed {
                 cx.sfx(Sfx::Select);
             }
-            self.start_fast_forward_capture(device, cx.time);
+            self.start_shortcut_capture(shortcut, device, cx.time);
         } else if cleared {
-            match device {
-                CaptureKind::Keyboard => self.settings.input.fast_forward_key.0 = None,
-                CaptureKind::Gamepad => self.settings.input.fast_forward_button.0 = None,
+            let input = &mut self.settings.input;
+            match (shortcut, device) {
+                (Shortcut::FastForward, CaptureKind::Keyboard) => input.fast_forward_key.0 = None,
+                (Shortcut::FastForward, CaptureKind::Gamepad) => input.fast_forward_button.0 = None,
+                (Shortcut::Recenter, CaptureKind::Keyboard) => input.recenter_key.0 = None,
+                (Shortcut::Recenter, CaptureKind::Gamepad) => input.recenter_button.0 = None,
             }
         }
     }

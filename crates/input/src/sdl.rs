@@ -94,7 +94,7 @@ const GRAVITY: f32 = 9.80665;
 
 /// `SDL_GamepadButton` for each of the pad's buttons that SDL has a button for. Both name the
 /// face buttons by where they sit. The triggers are axes in SDL.
-const BUTTONS: [(PadButton, c_int); 15] = [
+const BUTTONS: [(PadButton, c_int); 19] = [
     (PadButton::South, 0),
     (PadButton::East, 1),
     (PadButton::West, 2),
@@ -110,6 +110,10 @@ const BUTTONS: [(PadButton, c_int); 15] = [
     (PadButton::DPadDown, 12),
     (PadButton::DPadLeft, 13),
     (PadButton::DPadRight, 14),
+    (PadButton::RightPaddle1, 16),
+    (PadButton::LeftPaddle1, 17),
+    (PadButton::RightPaddle2, 18),
+    (PadButton::LeftPaddle2, 19),
 ];
 
 /// `SDL_GamepadAxis` for each axis, and whether SDL's runs the other way (its sticks are

@@ -578,6 +578,12 @@ pub enum CaptureKind {
     Gamepad,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    FastForward,
+    Recenter,
+}
+
 /// A "press a key or button" prompt in progress.
 pub struct Capture {
     pub kind: CaptureKind,
@@ -590,8 +596,8 @@ pub struct Capture {
     pub armed: bool,
     /// The prompt has just opened and stale gamepad presses must still be thrown away.
     pub fresh: bool,
-    /// The prompt is for the fast-forward input (the Game page), not for `action`.
-    pub fast_forward: bool,
+    /// When present, this shortcut receives the input instead of the Wii action.
+    pub shortcut: Option<Shortcut>,
 }
 
 /// Keys the port keeps for itself, which a binding prompt does not take: F2 opens the settings
@@ -628,9 +634,6 @@ pub fn update_capture(
         *capture = None;
         return;
     }
-    if prompt.fast_forward {
-        return capture_fast_forward(capture, input, toast, now, held, pads);
-    }
     let (action, slot) = (prompt.action, prompt.slot);
     // An input does one thing: taken for this action, it leaves the action that had it.
     let (stolen, left) = match prompt.kind {
@@ -645,10 +648,24 @@ pub fn update_capture(
                 }
                 return;
             };
+            if let Some(shortcut) = prompt.shortcut {
+                match bind_shortcut(shortcut, bind, input.keyboard.user_of(bind), &mut input.fast_forward_key.0, &mut input.recenter_key.0) {
+                    Ok(()) => *capture = None,
+                    Err(message) => {
+                        prompt.armed = false;
+                        page::show_toast(toast, message, now);
+                    }
+                }
+                return;
+            }
             let stolen = input.keyboard.assign_slot(action, slot, bind);
             if input.fast_forward_key.0 == Some(bind) {
                 input.fast_forward_key.0 = None;
                 page::show_toast(toast, "That was the fast-forward key: fast-forward is now unbound on the keyboard", now);
+            }
+            if input.recenter_key.0 == Some(bind) {
+                input.recenter_key.0 = None;
+                page::show_toast(toast, "Recenter pointer is now unbound on this device", now);
             }
             let left = |other: Action| input.keyboard.shown(other).is_some();
             (stolen.first().copied(), stolen.first().is_some_and(|o| left(*o)))
@@ -657,10 +674,24 @@ pub fn update_capture(
             let Some(bind) = pads.take_pressed() else {
                 return;
             };
+            if let Some(shortcut) = prompt.shortcut {
+                match bind_shortcut(shortcut, bind, input.gamepad.user_of(bind), &mut input.fast_forward_button.0, &mut input.recenter_button.0) {
+                    Ok(()) => *capture = None,
+                    Err(message) => {
+                        prompt.armed = false;
+                        page::show_toast(toast, message, now);
+                    }
+                }
+                return;
+            }
             let stolen = input.gamepad.assign_slot(action, slot, bind);
             if input.fast_forward_button.0 == Some(bind) {
                 input.fast_forward_button.0 = None;
                 page::show_toast(toast, "That was the fast-forward button: fast-forward is now unbound on the gamepad", now);
+            }
+            if input.recenter_button.0 == Some(bind) {
+                input.recenter_button.0 = None;
+                page::show_toast(toast, "Recenter pointer is now unbound on this device", now);
             }
             let left = |other: Action| input.gamepad.shown(other).is_some();
             (stolen.first().copied(), stolen.first().is_some_and(|o| left(*o)))
@@ -677,48 +708,24 @@ pub fn update_capture(
     }
 }
 
-/// The prompt for the fast-forward input: it takes an input no action has (one that does
-/// something in the game would do both at once), and says so of one that is taken.
-fn capture_fast_forward(
-    capture: &mut Option<Capture>,
-    input: &mut InputSettings,
-    toast: &mut Option<(String, f64)>,
-    now: f64,
-    held: &[InputBind],
-    pads: &mut dyn PadPresses,
-) {
-    let Some(prompt) = capture else { return };
-    let taken = |toast: &mut Option<(String, f64)>, action: Action| {
-        page::show_toast(toast, format!("That is {}'s input: choose another, or free it on the Controls page", action.does()), now);
-    };
-    match prompt.kind {
-        CaptureKind::Keyboard => {
-            if !prompt.armed {
-                prompt.armed = held.is_empty();
-                return;
-            }
-            let Some(&bind) = held.iter().find(|b| !reserved(b)) else {
-                if !held.is_empty() {
-                    page::show_toast(toast, "F2, F3 and F4 are the game's own keys: choose another", now);
-                }
-                return;
-            };
-            if let Some((action, _)) = input.keyboard.user_of(bind) {
-                // Asked again once the key is let go.
-                prompt.armed = false;
-                return taken(toast, action);
-            }
-            input.fast_forward_key.0 = Some(bind);
-        }
-        CaptureKind::Gamepad => {
-            let Some(bind) = pads.take_pressed() else { return };
-            if let Some((action, _)) = input.gamepad.user_of(bind) {
-                return taken(toast, action);
-            }
-            input.fast_forward_button.0 = Some(bind);
-        }
+/// Shortcuts can only use free inputs. Keep the prompt open on a conflict.
+fn bind_shortcut<T: Copy + Eq>(
+    shortcut: Shortcut,
+    bind: T,
+    owner: Option<(Action, Slot)>,
+    fast: &mut Option<T>,
+    recenter: &mut Option<T>,
+) -> Result<(), String> {
+    if let Some((action, _)) = owner {
+        return Err(format!("That is {}'s input: choose another, or free it on the Controls page", action.does()));
     }
-    *capture = None;
+    match shortcut {
+        Shortcut::FastForward if *recenter == Some(bind) => return Err("Recenter pointer already uses that input".into()),
+        Shortcut::Recenter if *fast == Some(bind) => return Err("Fast-forward already uses that input".into()),
+        Shortcut::FastForward => *fast = Some(bind),
+        Shortcut::Recenter => *recenter = Some(bind),
+    }
+    Ok(())
 }
 
 /// How wide a [`message_box`] is on `screen`.
@@ -931,10 +938,10 @@ pub fn draw_capture(capture: &mut Option<Capture>, ctx: &egui::Context, cx: &Cx,
             format!("Cancels by itself in {left} s, or click anywhere"),
         ),
     };
-    let title = if prompt.fast_forward {
-        "Binding: Fast-forward".to_string()
-    } else {
-        format!("Binding: {}", prompt.action.does())
+    let title = match prompt.shortcut {
+        Some(Shortcut::FastForward) => "Binding: Fast-forward".to_string(),
+        Some(Shortcut::Recenter) => "Binding: Recenter pointer".to_string(),
+        None => format!("Binding: {}", prompt.action.does()),
     };
     let lines = [what.to_string(), cancel];
     let kind = prompt.kind;
@@ -1054,15 +1061,15 @@ impl Pages<'_> {
             started: now,
             armed: false,
             fresh: true,
-            fast_forward: false,
+            shortcut: None,
         });
     }
 
-    /// Opens the prompt that takes a key or button for fast-forward.
-    pub fn start_fast_forward_capture(&mut self, kind: CaptureKind, now: f64) {
+    /// Opens the prompt that takes a key or button for a shortcut.
+    pub fn start_shortcut_capture(&mut self, shortcut: Shortcut, kind: CaptureKind, now: f64) {
         self.start_capture(kind, Action::A, Slot::Main, now);
         if let Some(capture) = self.capture.as_mut() {
-            capture.fast_forward = true;
+            capture.shortcut = Some(shortcut);
         }
     }
 
@@ -1105,14 +1112,21 @@ impl Pages<'_> {
                 self.settings.input = defaults.input;
                 self.settings.input.fast_forward_key = key;
                 self.settings.input.fast_forward_button = button;
-                self.settings.input.keep_fast_forward_apart();
+                self.settings.input.keep_shortcuts_apart();
             }
             Tab::Game => {
                 self.settings.play = defaults.play;
-                // The page's two inputs, unless an action has taken the default since.
-                self.settings.input.fast_forward_key = defaults.input.fast_forward_key;
-                self.settings.input.fast_forward_button = defaults.input.fast_forward_button;
-                self.settings.input.keep_fast_forward_apart();
+                // Resetting Game must leave the Controls page's shortcuts alone.
+                let input = &mut self.settings.input;
+                input.fast_forward_key = defaults.input.fast_forward_key;
+                input.fast_forward_button = defaults.input.fast_forward_button;
+                if input.fast_forward_key == input.recenter_key {
+                    input.fast_forward_key.0 = None;
+                }
+                if input.fast_forward_button == input.recenter_button {
+                    input.fast_forward_button.0 = None;
+                }
+                input.keep_shortcuts_apart();
             }
             // Everything but whether VR is on.
             Tab::Vr => self.settings.vr = self.settings.vr.reset(),
@@ -2345,9 +2359,14 @@ impl Pages<'_> {
         rows.note(
             ui,
             cx,
-            "PlayStation and Switch pads. The pointer follows the gamepad while it points; clicking the right stick brings it back to the middle. Tilting steers the Star Ball and Fluzzard, level as the gamepad is held when each starts. In a headset, turning the right controller steers them the same way.",
+            "PlayStation and Switch pads. The pointer follows the gamepad while it points. Tilting steers the Star Ball and Fluzzard, level as the gamepad is held when each starts. In a headset, turning the right controller steers them the same way.",
             color::DIM,
         );
+
+        rows.space(8.0);
+        rows.heading(ui, cx, "Recenter pointer");
+        self.shortcut_input(ui, cx, rows, host, Shortcut::Recenter, CaptureKind::Gamepad);
+        self.shortcut_input(ui, cx, rows, host, Shortcut::Recenter, CaptureKind::Keyboard);
 
         rows.space(8.0);
         rows.heading(ui, cx, "Bindings");
@@ -2417,7 +2436,7 @@ impl Pages<'_> {
                 color::TEXT,
             );
             let listening = match &*self.capture {
-                Some(c) if c.action == action && !c.fast_forward => Some((c.kind, c.slot)),
+                Some(c) if c.action == action && c.shortcut.is_none() => Some((c.kind, c.slot)),
                 _ => None,
             };
             let pressed = keys.is_some_and(|k| k.select);
@@ -2504,7 +2523,7 @@ impl Pages<'_> {
         if widgets::button(ui, cx, swap, Id::new("swap_ab"), "Swap A and B", Kind::Quiet, true) || rows.keys().is_some_and(|k| k.select) {
             sb4_settings::swap_face_buttons(&mut self.settings.input.gamepad);
             // (One input does one thing: fast forward gives way where a binding now has its.)
-            self.settings.input.keep_fast_forward_apart();
+            self.settings.input.keep_shortcuts_apart();
         }
         let strip = rows.row(ui, cx, ROW);
         let keys = rows.keys();
@@ -2527,7 +2546,8 @@ impl Pages<'_> {
         ) || (pressed && *self.bind_column < 2)
         {
             self.settings.input.keyboard = sb4_settings::Bindings::default();
-            self.settings.input.keep_fast_forward_apart();
+            self.settings.input.recenter_key.0 = None;
+            self.settings.input.keep_shortcuts_apart();
         }
         let reset_pad =
             Rect::from_min_size(pos2(column_x(2), strip.top()), vec2(column * 2.0 + gap, strip.height()));
@@ -2542,7 +2562,8 @@ impl Pages<'_> {
         ) || (pressed && *self.bind_column >= 2)
         {
             self.settings.input.gamepad = sb4_settings::Bindings::default();
-            self.settings.input.keep_fast_forward_apart();
+            self.settings.input.recenter_button = InputSettings::default().recenter_button;
+            self.settings.input.keep_shortcuts_apart();
         }
 
         if !wide {
@@ -3466,7 +3487,7 @@ mod tests {
     }
 
     fn prompt_for(kind: CaptureKind, action: Action, slot: Slot, started: f64) -> Option<Capture> {
-        Some(Capture { kind, action, slot, started, armed: false, fresh: true, fast_forward: false })
+        Some(Capture { kind, action, slot, started, armed: false, fresh: true, shortcut: None })
     }
 
     #[test]
@@ -3540,6 +3561,31 @@ mod tests {
     }
 
     #[test]
+    fn recenter_capture_respects_fast_forward_and_yields_to_gameplay() {
+        use sb4_settings::PadButton;
+        let mut input = InputSettings::default();
+        let mut toast = None;
+        let mut pads = Presses(None);
+        let mut capture = prompt(CaptureKind::Gamepad, Action::A, 0.0);
+        capture.as_mut().unwrap().shortcut = Some(Shortcut::Recenter);
+        update_capture(&mut capture, &mut input, &mut toast, 0.1, &[], &mut pads);
+        pads.0 = input.fast_forward_button.0;
+        update_capture(&mut capture, &mut input, &mut toast, 0.2, &[], &mut pads);
+        assert!(capture.is_some());
+        let paddle = GamepadBind::Button(PadButton::RightPaddle1);
+        pads.0 = Some(paddle);
+        update_capture(&mut capture, &mut input, &mut toast, 0.3, &[], &mut pads);
+        assert!(capture.is_none());
+        assert_eq!(input.recenter_button.0, Some(paddle));
+        capture = prompt(CaptureKind::Gamepad, Action::A, 0.4);
+        update_capture(&mut capture, &mut input, &mut toast, 0.5, &[], &mut pads);
+        pads.0 = Some(paddle);
+        update_capture(&mut capture, &mut input, &mut toast, 0.6, &[], &mut pads);
+        assert_eq!(input.recenter_button.0, None);
+        assert_eq!(input.gamepad.get(Action::A), Some(paddle));
+    }
+
+    #[test]
     fn the_fast_forward_prompt_takes_a_free_input_and_an_action_takes_it_back() {
         let mut input = InputSettings::default();
         let mut toast = None;
@@ -3547,7 +3593,7 @@ mod tests {
         let mut pads = Presses(None);
         let space = InputBind::Key(Key::Space);
         let v = InputBind::Key(Key::KeyV);
-        let fast = |kind, started| Some(Capture { fast_forward: true, ..prompt(kind, Action::A, started).unwrap() });
+        let fast = |kind, started| Some(Capture { shortcut: Some(Shortcut::FastForward), ..prompt(kind, Action::A, started).unwrap() });
         // Space jumps: it is not taken, the prompt stays, and nothing is unbound.
         let mut capture = fast(CaptureKind::Keyboard, 0.0);
         update_capture(&mut capture, &mut input, &mut toast, 0.1, &[], &mut pads);
@@ -3624,6 +3670,14 @@ mod tests {
             capture: &mut capture,
             bind_column: &mut column,
         };
+        let left_click = pages.settings.input.fast_forward_button;
+        pages.settings.input.fast_forward_button.0 = None;
+        pages.settings.input.recenter_button = left_click;
+        pages.reset(Tab::Game, &host);
+        assert_eq!(pages.settings.input.recenter_button, left_click);
+        assert_eq!(pages.settings.input.fast_forward_button.0, None);
+        pages.reset(Tab::Controls, &host);
+        assert_eq!(pages.settings.input.recenter_button, InputSettings::default().recenter_button);
         pages.reset(Tab::Graphics, &host);
         pages.reset(Tab::Vr, &host);
         // The Graphics page's reset leaves the Display page's rows as they are.

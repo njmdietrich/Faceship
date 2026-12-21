@@ -130,6 +130,10 @@ named_enum! {
         DPadDown => "D-Pad Down",
         DPadLeft => "D-Pad Left",
         DPadRight => "D-Pad Right",
+        RightPaddle1 => "R Paddle 1",
+        LeftPaddle1 => "L Paddle 1",
+        RightPaddle2 => "R Paddle 2",
+        LeftPaddle2 => "L Paddle 2",
     }
 }
 
@@ -381,6 +385,7 @@ impl PadButton {
             (PadKind::Switch, B::Mode) => "Home",
             (PadKind::Switch, B::LeftThumb) => "L Stick Click",
             (PadKind::Switch, B::RightThumb) => "R Stick Click",
+            (_, B::RightPaddle1 | B::LeftPaddle1 | B::RightPaddle2 | B::LeftPaddle2) => self.label(),
             (_, B::DPadUp | B::DPadDown | B::DPadLeft | B::DPadRight) => self.label(),
         }
     }

@@ -1065,7 +1065,7 @@ impl State {
             started: now,
             armed: false,
             fresh: true,
-            fast_forward: false,
+            shortcut: None,
         });
     }
 }

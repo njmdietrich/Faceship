@@ -374,8 +374,8 @@ fn map_button(button: Button) -> Option<PadButton> {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-fn unmap_button(button: PadButton) -> Button {
-    match button {
+fn unmap_button(button: PadButton) -> Option<Button> {
+    Some(match button {
         PadButton::South => Button::South,
         PadButton::East => Button::East,
         PadButton::North => Button::North,
@@ -393,7 +393,9 @@ fn unmap_button(button: PadButton) -> Button {
         PadButton::DPadDown => Button::DPadDown,
         PadButton::DPadLeft => Button::DPadLeft,
         PadButton::DPadRight => Button::DPadRight,
-    }
+        // The gilrs fallback has no paddle buttons.
+        PadButton::LeftPaddle1 | PadButton::LeftPaddle2 | PadButton::RightPaddle1 | PadButton::RightPaddle2 => return None,
+    })
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -672,7 +674,7 @@ impl GilrsPads {
             return Vec::new();
         };
         let pushed = |x: Axis, y: Axis| pad.value(x).hypot(pad.value(y)) > 0.5;
-        let in_use = sb4_settings::PadButton::ALL.iter().any(|&b| pad.is_pressed(unmap_button(b)))
+        let in_use = sb4_settings::PadButton::ALL.iter().copied().filter_map(unmap_button).any(|b| pad.is_pressed(b))
             || pushed(Axis::LeftStickX, Axis::LeftStickY)
             || pushed(Axis::RightStickX, Axis::RightStickY);
         let mut state = sb4_input::Pad::default();
@@ -709,7 +711,7 @@ impl GilrsPads {
         };
         match bind {
             GamepadBind::Button(button) => {
-                let button = unmap_button(button);
+                let Some(button) = unmap_button(button) else { return false };
                 pad.is_pressed(button)
                     || pad
                         .button_data(button)
@@ -940,7 +942,9 @@ mod tests {
     #[test]
     fn every_button_and_axis_maps_both_ways() {
         for &button in PadButton::ALL {
-            assert_eq!(map_button(unmap_button(button)), Some(button));
+            if let Some(mapped) = unmap_button(button) {
+                assert_eq!(map_button(mapped), Some(button));
+            }
         }
         for &axis in PadAxis::ALL {
             assert_eq!(map_axis(unmap_axis(axis)), Some(axis));

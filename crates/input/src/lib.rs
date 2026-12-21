@@ -1003,6 +1003,7 @@ impl Host {
         let mut remote = map_picking(&self.settings, &self.desk, pad.as_ref(), menu_pick());
         remote.buttons |= std::mem::take(&mut self.tapped) | self.held;
         remote.shake |= std::mem::take(&mut self.tapped_shake) || felt.shake && self.settings.motion_shake;
+        remote.pointer = self.point(pad.as_ref(), felt, dt);
         // The mouse's taps are the second player's to use up, if that player's remote is
         // being read at all.
         if self.settings.co_star == CoStar::Mouse && std::mem::take(&mut self.second.read) {
@@ -1010,7 +1011,6 @@ impl Host {
         } else {
             self.desk.clear_taps();
         }
-        remote.pointer = self.point(pad.as_ref(), felt, dt);
         remote.lean = felt.up.filter(|_| self.settings.motion_tilt).map(motion::lean);
         if let Some(real) = real {
             self.with_real(&mut remote, real);
@@ -1042,7 +1042,12 @@ impl Host {
             x * x + y * y > STICK_TAKES_POINTER * STICK_TAKES_POINTER
         });
         let moved_by_pad = self.moved_by_pad(felt);
-        let pushed = pushed || moved_by_pad.1;
+        let recenter = keyboard_value(&self.desk, self.settings.recenter_key.0, !mouse_is_second) > 0.0
+            || self.settings.recenter_button.0.is_some_and(|bind| {
+                pad.is_some_and(|p| p.is_held(bind, self.settings.trigger_threshold)) && !self.bound(bind)
+            });
+        // Automatic mode must also take the pointer back from a stationary mouse.
+        let pushed = pushed || moved_by_pad.1 || recenter;
         let far = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs().max((a[1] - b[1]).abs()) > CURSOR_MOVED;
         let moved = match (self.desk.cursor, self.cursor_seen) {
             (Some(now), Some(before)) => far(now, before),
@@ -1078,19 +1083,20 @@ impl Host {
         let by = moved_by_pad.0;
         self.stick_pointer[0] = (self.stick_pointer[0] + speed[0] * s + by[0]).clamp(-1.0, 1.0);
         self.stick_pointer[1] = (self.stick_pointer[1] + speed[1] * s + by[1]).clamp(-1.0, 1.0);
-        // The right stick's click puts the pointer back in the middle, unless it is bound.
-        if pad.is_some_and(|p| p.button(PadButton::RightThumb)) && !self.bound(GamepadBind::Button(PadButton::RightThumb)) {
+        if recenter {
             self.stick_pointer = [0.0, 0.0];
         }
         Some(self.stick_pointer)
     }
 
     /// Where the [`POINTER_KEYS`] held push the first player's pointer, as a stick (x right, y
-    /// up, at most one long); a key bound to an action, or to fast-forward, does not push it.
+    /// up, at most one long); a key bound to an action, or to a shortcut, does not push it.
     fn pointer_keys(&self) -> [f32; 2] {
         let free = |key: Key| {
             let bind = InputBind::Key(key);
-            self.settings.keyboard.user_of(bind).is_none() && self.settings.fast_forward_key.0 != Some(bind)
+            self.settings.keyboard.user_of(bind).is_none()
+                && self.settings.fast_forward_key.0 != Some(bind)
+                && self.settings.recenter_key.0 != Some(bind)
         };
         let [up, down, left, right] = POINTER_KEYS.map(|key| (self.desk.key(key) && free(key)) as i8 as f32);
         let (x, y) = (right - left, up - down);
@@ -2303,6 +2309,38 @@ mod tests {
         };
         assert_eq!(pointed(None), Some([0.0, 0.0]));
         assert_eq!(pointed(Some(GamepadBind::Button(PadButton::RightThumb))), Some([0.5, 0.5]), "held to fast-forward, it leaves the pointer be");
+    }
+
+    #[test]
+    fn recenter_follows_the_new_binding_and_takes_over_from_the_mouse() {
+        let mut h = Host::new();
+        let mut pad = Pad::default();
+        h.settings.recenter_button.0 = Some(GamepadBind::Button(PadButton::LeftPaddle1));
+        h.desk.cursor = Some([0.5, 0.5]);
+        pad.set_button(PadButton::RightThumb, true);
+        assert_eq!(h.point(Some(&pad), Felt::default(), 0.0), h.desk.cursor);
+        pad.set_button(PadButton::LeftPaddle1, true);
+        assert_eq!(h.point(Some(&pad), Felt::default(), 0.0), Some([0.0, 0.0]));
+        h.settings.pointer_source = PointerSource::Mouse;
+        assert_eq!(h.point(Some(&pad), Felt::default(), 0.0), h.desk.cursor);
+    }
+
+    #[test]
+    fn recenter_reads_short_taps_and_respects_the_second_players_mouse() {
+        let mut h = Host::new();
+        h.settings.pointer_source = PointerSource::RightStick;
+        h.settings.recenter_key.0 = Some(InputBind::Key(Key::KeyV));
+        h.desk.tapped_keys[Key::KeyV as usize] = true;
+        h.stick_pointer = [0.5, 0.5];
+        assert_eq!(h.sample().pointer, Some([0.0, 0.0]));
+        h.settings.recenter_key.0 = Some(InputBind::Mouse(MouseButton::Extra1));
+        for mode in [CoStar::Mouse, CoStar::Off] {
+            h.settings.co_star = mode;
+            h.desk.tapped_mouse[mouse_index(MouseButton::Extra1)] = true;
+            h.stick_pointer = [0.5, 0.5];
+            let expected = if mode == CoStar::Mouse { [0.5, 0.5] } else { [0.0, 0.0] };
+            assert_eq!(h.sample().pointer, Some(expected));
+        }
     }
 
     #[test]
