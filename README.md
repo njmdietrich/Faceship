@@ -30,7 +30,7 @@ copy the setup program made updates itself from its launcher (see [Updates](#upd
   scRGB) with a calibration screen, and on Windows the upscalers NVIDIA DLSS (with Ray
   Reconstruction and frame generation), AMD FSR 3.1 (with frame generation), AMD FSR 4 (a neural
   network, on Radeon RX 6000 cards and newer) and Intel XeSS; on Linux
-  and macOS the game's own FSR 3.1 upscaler (not yet run there). NVIDIA
+  and macOS the game's own FSR 3.1 upscaler. Linux x86-64 also has [experimental FSR 4](#fsr-4-on-linux). NVIDIA
   Reflex on Windows, and on Linux where NVIDIA's driver offers it. On macOS, HDR through EDR and a
   Low latency mode (experimental).
 - **Path tracing.** The whole game can be path traced: light, shadows, light from around and
@@ -74,7 +74,7 @@ has no use for.
 | Setup program | run from a disc's files to a built launcher | run up to the build, under WSL | built on GitHub; not yet run |
 | Path tracing | yes | with the port's own denoiser; not yet seen on a Linux GPU | no (MoltenVK has no ray tracing) |
 | FSR 3.1 upscaler | AMD's program, or the game's own passes | the game's own passes (not yet run on Linux) | the game's own passes |
-| FSR 4 upscaler | AMD's program, on a Radeon RX 6000 or newer | no (FSR 3.1 in its place) | no (FSR 3.1 in its place) |
+| FSR 4 upscaler | AMD's program, on a Radeon RX 6000 or newer | [optional bridge, x86-64](#fsr-4-on-linux) | no (FSR 3.1 in its place) |
 | Apple MetalFX upscaler | no | no | yes |
 | DLSS, XeSS, frame generation | yes | no | no |
 | NVIDIA Reflex | yes | where NVIDIA's driver offers it | a Low latency mode in its place |
@@ -325,7 +325,7 @@ graphics card). It runs through Vulkan, takes the same render resolutions and fr
 anti-aliasing too. It has been run here on one Radeon RX 7900 XT and no other card. It costs the graphics card more: at a 3424x1346
 window on that card the upscaler takes about 3 ms a picture at every render resolution from Ultra performance to Native
 (FSR 3.1: 0.5 ms at Quality), so with path tracing fewer pictures between the game's own may fit. Where the card or its driver
-has no FSR 4, or the kit is not there, or the system is not Windows (Linux's FSR library is the older SDK's), FSR 3.1 runs
+has no FSR 4, or the kit is missing, FSR 3.1 runs
 in its place, and the settings page and the game's log say so. `upscaler = "fsr4"` is the setting's word.
 
 If the checkout is deep, the Windows linker can fail with `LNK1104` (paths over 260 characters):
@@ -523,7 +523,35 @@ is in the desktop's app menu as FaceShip Launcher, and the game's window has its
 `--no-desktop` leaves them out. The build also says where the game's SDL 3 is, or that none was
 found. The programs are `target/release/sb4-launcher` and `game/target/release/sb4-game`.
 
-What is different from Windows:
+#### FSR 4 on Linux
+
+This optional, experimental upscaler uses the native x86-64 game, a compatible Radeon
+(RX 6000 or newer) and a recent Vulkan driver. It adds no frame generation. The game uses
+[ffx-vk-linux](https://github.com/DuIslingr/ffx-vk-linux) to load AMD's SDK 2.4.0 Vulkan
+DLLs in process. You don't need Proton, OptiScaler, or a Windows driver.
+
+Build the game and launcher from this branch as above. Close both before installing.
+You need Bash, Git, curl, CMake 3.20+, a C++20 compiler, Make, Python 3, pkg-config,
+Vulkan headers and loader with the registry (`vk.xml`), OpenSSL and libdrm development
+files (including libdrm_amdgpu), SPIRV-Tools and SPIR-V headers. From the checkout root run
+
+```sh
+bash tools/fsr-linux/install-fsr4.sh
+hd/kits/fsr4/ffxquery hd/kits/fsr4 --require-fsr4 --dispatch
+```
+
+The installer builds a pinned bridge revision and checks AMD's two DLLs and licence against
+the same Git blob IDs as the Windows kit. The second command tests a real upscale on the GPU
+and fails if the SDK only offers an older version. On a multi-GPU system check which GPU it selected.
+
+Choose **Graphics → Upscaler → AMD FSR 4** in the launcher or F2 menu, or set
+`upscaler = "fsr4"`. Check the game's log for `[render] FSR: FidelityFX upscaler 4.`
+to confirm which provider actually ran. If the kit is missing, fails to load, or cannot create an upscale
+context, the game uses its own FSR 3.1 where supported. If the SDK offers only 3.1, the renderer reports that fallback.
+For the built-in upscaler select FSR 3.1 or start with `SB4_FSR_OWN=1`.
+To uninstall, close the game and move `hd/kits/fsr4` outside the kits folder.
+
+#### Other Linux differences
 
 - **Graphics.** The AMD FSR 3.1 upscaler is there: the game runs its own passes of it (AMD's
   source, MIT licence), with nothing to download. The XeSS and DLSS rows and frame generation are

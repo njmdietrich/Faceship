@@ -65,7 +65,12 @@ impl Backend {
             return Some(Backend::Stretch);
         }
         let fsr = matches!(upscaler, sb4_settings::Upscaler::Fsr | sb4_settings::Upscaler::Fsr4);
-        if fsr && (std::env::var_os("SB4_FSR_OWN").is_some() || kits.and_then(kits::fsr_program).is_none()) {
+        let fsr_program = match upscaler {
+            sb4_settings::Upscaler::Fsr4 => kits.and_then(sb4_hd::fsr4_program),
+            sb4_settings::Upscaler::Fsr => kits.and_then(kits::fsr_program),
+            _ => None,
+        };
+        if fsr && (std::env::var_os("SB4_FSR_OWN").is_some() || fsr_program.is_none()) {
             if upscaler == sb4_settings::Upscaler::Fsr4 {
                 eprintln!("[render] FSR 4 is on in the settings, and AMD's program for it is not there: FSR 3.1, the game's own passes of it, in its place");
             }
@@ -80,7 +85,7 @@ impl Backend {
         }
         let program = match upscaler {
             sb4_settings::Upscaler::Off => return None,
-            sb4_settings::Upscaler::Fsr | sb4_settings::Upscaler::Fsr4 => kits.and_then(kits::fsr_program),
+            sb4_settings::Upscaler::Fsr | sb4_settings::Upscaler::Fsr4 => fsr_program,
             sb4_settings::Upscaler::Xess => kits.and_then(kits::xess_program),
             sb4_settings::Upscaler::Dlss => kits.and_then(kits::dlss_program),
             sb4_settings::Upscaler::MetalFx => None,
@@ -1037,6 +1042,14 @@ impl Upscale {
             }
             self.denoising = denoise && started.is_ok() && !self.denoise_failed;
             if let Err(e) = started {
+                // A bridge can load and enumerate providers yet fail to create a Vulkan
+                // context. Retry once with our own passes, recalculating the required images.
+                if matches!(&self.backend, Backend::Fsr(ffx) if ffx.is_bridge()) && fsr3::runs_here(gpu).is_ok() {
+                    eprintln!("[render] FSR 4 bridge: {e}: switching to built-in FSR 3.1");
+                    self.stop_engine(gpu, alloc);
+                    self.backend = Backend::OwnFsr;
+                    return self.fit(gpu, alloc, color_format, job, garbage);
+                }
                 eprintln!("[render] {}: {e}: stretched at this size", self.backend.label());
                 self.unfit = Some(sizes);
                 self.active = false;

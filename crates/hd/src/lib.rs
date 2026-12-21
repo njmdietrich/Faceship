@@ -138,6 +138,21 @@ pub fn frame_generation_program(id: &str) -> Option<&'static str> {
 /// open-source SDK (the kits are otherwise Windows programs).
 pub const FSR_LINUX_LIBRARY: &str = "libamd_fidelityfx_vk.so";
 
+/// The optional Linux bridge is separate from the SDK 1.1.4 kit and the Windows kit.
+pub const FSR4_BRIDGE: &str = "libffx_vk_linux.so";
+
+/// The SDK 2.4 loader for FSR 4. A partial Linux installation must not enable the menu item.
+pub fn fsr4_program(kits: &Path) -> Option<PathBuf> {
+    if cfg!(windows) {
+        let loader = kits.join("fsr/amd_fidelityfx_loader_vk.dll");
+        return (kit_fetched(kits, "fsr") && loader.is_file()).then_some(loader);
+    }
+    let dir = kits.join("fsr4");
+    (cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && [FSR4_BRIDGE, "amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll"].iter().all(|file| dir.join(file).is_file()))
+        .then(|| dir.join(FSR4_BRIDGE))
+}
+
 /// Whether kit `id`'s upscaler can run here: on Windows, the kit fetched whole; on Linux, FSR's
 /// kit with its Linux library; nowhere else.
 pub fn upscaler_usable(kits: &Path, id: &str) -> bool {

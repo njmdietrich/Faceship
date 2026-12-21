@@ -652,8 +652,10 @@ impl State {
                     || (cfg!(target_os = "linux") && !self.gpus.iter().any(|g| g.contains("NVIDIA") || g.contains("GeForce"))),
                 fsr: true,
                 fsr_kit: kits.is_some_and(|k| sb4_hd::upscaler_usable(k, "fsr")),
-                // FSR 4 is in AMD's Windows program, and runs on a Radeon (the game asks the card itself).
-                fsr4: windows_kits.is_some_and(|k| sb4_hd::upscaler_usable(k, "fsr")) && self.gpus.iter().any(|g| settings::may_run_fsr4(g)),
+                // The Linux bridge uses AMD's Windows DLLs. The game checks the selected card.
+                fsr4: (windows_kits.is_some_and(|k| sb4_hd::upscaler_usable(k, "fsr"))
+                    || (cfg!(target_os = "linux") && kits.and_then(sb4_hd::fsr4_program).is_some()))
+                    && self.gpus.iter().any(|g| settings::may_run_fsr4(g)),
                 fsr4_falls_back: false,
                 xess: kits.is_some_and(|k| sb4_hd::upscaler_usable(k, "xess")),
                 // DLSS runs on NVIDIA's RTX cards only.

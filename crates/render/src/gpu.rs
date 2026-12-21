@@ -1172,6 +1172,10 @@ pub trait KitNeeds {
     fn optional_compute(&self) -> bool {
         false
     }
+    /// The native Linux FSR 4 bridge uses additional Vulkan shader and memory features.
+    fn linux_fsr4(&self) -> bool {
+        false
+    }
     /// Queues of its own it asks for beside the game's, asked before the device is made (of
     /// `families`, the card's).
     fn queues(&self, _instance: &ash::Instance, _physical: vk::PhysicalDevice, _families: &[vk::QueueFamilyProperties]) -> KitQueues {
@@ -1223,6 +1227,10 @@ impl KitNeeds for crate::kits::ffx::Ffx {
 
     fn optional_compute(&self) -> bool {
         true
+    }
+
+    fn linux_fsr4(&self) -> bool {
+        self.is_bridge()
     }
 }
 
@@ -1795,6 +1803,7 @@ impl Gpu {
         let mut kit_id = vk::PhysicalDevicePresentIdFeaturesKHR::default().present_id(true);
         let mut kit_wait = vk::PhysicalDevicePresentWaitFeaturesKHR::default().present_wait(true);
         let mut kit_features11 = vk::PhysicalDeviceVulkan11Features::default();
+        let mut kit_coherent = vk::PhysicalDeviceCoherentMemoryFeaturesAMD::default();
         let mut kit_derivatives = vk::PhysicalDeviceComputeShaderDerivativesFeaturesNV::default();
         let mut kit_ready = false;
         if let Some(needs) = kit {
@@ -1807,6 +1816,8 @@ impl Gpu {
             if needs.optional_compute() || fg_picked.is_some() {
                 // What the card has of what such shaders use.
                 let derivatives = has(COMPUTE_DERIVATIVES);
+                let coherent = needs.linux_fsr4() && has(c"VK_AMD_device_coherent_memory");
+                let mut has_coherent = vk::PhysicalDeviceCoherentMemoryFeaturesAMD::default();
                 let mut has11 = vk::PhysicalDeviceVulkan11Features::default();
                 let mut has12 = vk::PhysicalDeviceVulkan12Features::default();
                 let mut has13 = vk::PhysicalDeviceVulkan13Features::default();
@@ -1815,7 +1826,22 @@ impl Gpu {
                 if derivatives {
                     query = query.push_next(&mut has_derivatives);
                 }
+                if coherent {
+                    query = query.push_next(&mut has_coherent);
+                }
                 unsafe { instance.get_physical_device_features2(physical, &mut query) };
+                if needs.linux_fsr4() {
+                    kit_features.features.shader_storage_image_read_without_format = supported.shader_storage_image_read_without_format;
+                    kit_features.features.shader_storage_image_write_without_format = supported.shader_storage_image_write_without_format;
+                    kit_features12.uniform_and_storage_buffer8_bit_access = has12.uniform_and_storage_buffer8_bit_access;
+                    kit_features13.shader_integer_dot_product = has13.shader_integer_dot_product;
+                    if coherent && has_coherent.device_coherent_memory == vk::TRUE {
+                        kit_coherent.device_coherent_memory = vk::TRUE;
+                        kit_coherent.p_next = kit_features12.p_next;
+                        kit_features12.p_next = &mut kit_coherent as *mut _ as *mut c_void;
+                        kit_exts.push(c"VK_AMD_device_coherent_memory".as_ptr());
+                    }
+                }
                 kit_features.features.shader_int16 = supported.shader_int16;
                 kit_features11.storage_buffer16_bit_access = has11.storage_buffer16_bit_access;
                 kit_features11.uniform_and_storage_buffer16_bit_access = has11.uniform_and_storage_buffer16_bit_access;

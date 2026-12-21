@@ -1425,6 +1425,25 @@ fn fsr_is_offered_with_or_without_its_kit_and_stands_in_for_msaa() {
     assert_eq!(h.state.settings.graphics.msaa, 1);
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn linux_fsr4_is_selected_without_frame_generation() {
+    let mut h = Harness::new("linux-fsr4");
+    let kits = h.game.join("kits");
+    let dir = kits.join("fsr4");
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in [sb4_hd::FSR4_BRIDGE, "amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll"] {
+        std::fs::write(dir.join(file), b"").unwrap();
+    }
+    h.state.kits = Some(kits);
+    h.state.gpus = vec!["AMD Radeon RX 7900 XT (RADV NAVI31)".into()];
+    h.open_settings(Tab::Graphics);
+    h.frame(vec![]);
+    h.click(Id::new("upscaler").with(2usize));
+    assert_eq!(h.state.settings.graphics.upscaler, sb4_settings::Upscaler::Fsr4);
+    assert!(h.ctx.read_response(Id::new("frame_generation").with(1usize)).is_none());
+}
+
 /// FSR 4 is offered with AMD's kit and a Radeon RX 6000 or newer among the cards, and by neither alone;
 /// chosen, it has FSR's rows, is kept in the settings file, and where it is not offered but is what the
 /// file says, FSR 3.1's rows stand in for it.

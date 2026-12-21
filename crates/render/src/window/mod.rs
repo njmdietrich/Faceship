@@ -2679,7 +2679,9 @@ fn finish_create(
         // (Offered with AMD's program, or where the card runs the game's own passes of it.)
         fsr: fetched(sb4_settings::Upscaler::Fsr) && (fsr_kit || renderer.runs_own_fsr()),
         fsr_kit,
-        fsr4: fsr_kit && fetched(sb4_settings::Upscaler::Fsr4) && renderer.gpu_names().iter().any(|g| sb4_look::settings::may_run_fsr4(g)),
+        fsr4: std::env::var_os("SB4_FSR_OWN").is_none()
+            && fetched(sb4_settings::Upscaler::Fsr4)
+            && renderer.gpu_names().iter().any(|g| sb4_look::settings::may_run_fsr4(g)),
         fsr4_falls_back: false,
         xess: fetched(sb4_settings::Upscaler::Xess),
         dlss: fetched(sb4_settings::Upscaler::Dlss) && renderer.gpu_names().iter().any(|g| g.contains("NVIDIA") || g.contains("GeForce")),

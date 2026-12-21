@@ -58,13 +58,12 @@ pub fn frame_generation_offered(kits: Option<&Path>) -> Vec<sb4_settings::FrameG
 }
 
 /// The upscalers on offer with the kits in `kits`: Off and FSR 3.1 always (it is the renderer's
-/// own passes where AMD's library is not there, see `crate::fsr3`), FSR 4 where AMD's Windows
-/// program was fetched (Linux's library is older, and has 3.1 alone), and XeSS and DLSS where
+/// own passes where AMD's library is not there, see `crate::fsr3`), FSR 4 with the Windows kit or the Linux bridge, and XeSS and DLSS where
 /// their kits were.
 pub fn offered(kits: Option<&Path>) -> Vec<Upscaler> {
     let mut offered = vec![Upscaler::Off, Upscaler::Fsr];
     if let Some(kits) = kits {
-        if cfg!(windows) && fsr_program(kits).is_some() {
+        if sb4_hd::fsr4_program(kits).is_some() {
             offered.push(Upscaler::Fsr4);
         }
         if xess_program(kits).is_some() {
@@ -217,6 +216,25 @@ mod tests {
         assert_eq!(offered(Some(&kits)), vec![sb4_settings::Upscaler::Off, sb4_settings::Upscaler::Fsr]);
         assert_eq!(frame_generation_offered(Some(&kits)), vec![sb4_settings::FrameGeneration::Off]);
         let _ = std::fs::remove_dir_all(&kits);
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn fsr4_requires_the_bridge_and_both_dlls_but_no_legacy_kit() {
+        use sb4_settings::Upscaler::{Off, Fsr, Fsr4};
+        let kits = std::env::temp_dir().join(format!("sb4-fsr4-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&kits);
+        let dir = kits.join("fsr4");
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in ["amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll", sb4_hd::FSR4_BRIDGE] {
+            assert_eq!(offered(Some(&kits)), vec![Off, Fsr]);
+            std::fs::write(dir.join(file), b"").unwrap();
+        }
+        assert_eq!(offered(Some(&kits)), vec![Off, Fsr, Fsr4]);
+        assert_eq!(fsr_program(&kits), None);
+        assert_eq!(frame_generation_offered(Some(&kits)), vec![sb4_settings::FrameGeneration::Off]);
+        assert!(matches!(crate::upscale::Backend::find(Fsr4, Some(&kits), false), Some(crate::upscale::Backend::OwnFsr)));
+        std::fs::remove_dir_all(kits).unwrap();
     }
 
     /// Linux: FSR's upscaler with its Linux library, and no other kit, nor frame generation.

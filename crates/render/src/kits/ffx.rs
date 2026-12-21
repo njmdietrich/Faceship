@@ -25,8 +25,9 @@ pub(crate) const LOADER: &str = sb4_hd::FSR_LINUX_LIBRARY;
 const RETURN_OK: u32 = 0;
 
 // Descriptor types.
+const SDK24_BACKEND_VK: u64 = 0x0100_0003;
 #[cfg(windows)]
-const CREATE_BACKEND_VK: u64 = 0x0100_0003;
+const CREATE_BACKEND_VK: u64 = SDK24_BACKEND_VK;
 /// (SDK 1.1.4's number, Linux's library being built from it.)
 #[cfg(not(windows))]
 const CREATE_BACKEND_VK: u64 = 0x0000_0003;
@@ -451,6 +452,7 @@ impl Generation {
 pub(crate) struct Ffx {
     /// What the settings ask for, and what runs: known once an upscaler has been made.
     wants: Generation,
+    sdk24: bool,
     runs: std::sync::OnceLock<Generation>,
     /// The upscalers there are for the device, by id and name, newest first: asked for once
     /// (FidelityFX looks at the card and at what its driver brings for it: a quarter of a second).
@@ -466,9 +468,26 @@ pub(crate) struct Ffx {
 impl Ffx {
     pub(crate) fn load(path: &std::path::Path, wants: Generation) -> Result<Ffx, String> {
         let library = Library::open(path)?;
+        let bridge = cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            && path.file_name().is_some_and(|name| name == sb4_hd::FSR4_BRIDGE);
+        if bridge {
+            let dir = path.parent().ok_or("missing FSR 4 directory")?.canonicalize().map_err(|e| e.to_string())?;
+            let dir = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+            // SAFETY: ffx_vk_linux.h declares these C functions. The directory lives through
+            // the call and the bridge owns the diagnostic until the next call.
+            unsafe {
+                let load: unsafe extern "C" fn(*const std::ffi::c_char) -> i32 = library.function(c"ffxvkLoad")?;
+                let error: unsafe extern "C" fn() -> *const std::ffi::c_char = library.function(c"ffxvkError")?;
+                if load(dir.as_ptr()) != 0 {
+                    let msg = error();
+                    return Err(if msg.is_null() { "ffxvkLoad failed".into() } else { std::ffi::CStr::from_ptr(msg).to_string_lossy().into_owned() });
+                }
+            }
+        }
         unsafe {
             Ok(Ffx {
                 wants,
+                sdk24: cfg!(windows) || bridge,
                 runs: std::sync::OnceLock::new(),
                 versions: std::sync::OnceLock::new(),
                 create: library.function(c"ffxCreateContext")?,
@@ -484,6 +503,10 @@ impl Ffx {
     /// The upscaler at work, as far as is known: what was asked for until one has been made.
     pub(crate) fn generation(&self) -> Generation {
         self.runs.get().copied().unwrap_or(self.wants)
+    }
+
+    pub(crate) fn is_bridge(&self) -> bool {
+        cfg!(target_os = "linux") && self.sdk24
     }
 
     /// FSR 4 was asked for and the card or its driver has none (FSR 3.1 runs): `None` until one has been made.
@@ -504,7 +527,7 @@ impl Ffx {
         hdr: bool,
     ) -> Result<Context, String> {
         let mut backend = CreateBackendVk {
-            header: Header::of(CREATE_BACKEND_VK),
+            header: Header::of(if self.sdk24 { SDK24_BACKEND_VK } else { CREATE_BACKEND_VK }),
             device: DeviceContext { device, physical, get_device_proc_addr: instance.fp_v1_0().get_device_proc_addr },
         };
         let mut version = CreateUpscaleVersion { header: Header::of(CREATE_UPSCALE_VERSION), version: UPSCALER_VERSION };
@@ -536,7 +559,7 @@ impl Ffx {
             message: Some(message),
         };
         // SDK 1.1.4 (Linux's) has no upscaler version to ask for: its FSR 3.1 is the one it has.
-        create.header.next = if cfg!(windows) { &mut version.header } else { version.header.next };
+        create.header.next = if self.sdk24 { &mut version.header } else { version.header.next };
         let mut context: *mut c_void = std::ptr::null_mut();
         let code = unsafe { (self.create)(&mut context, &mut create.header, std::ptr::null()) };
         if code != RETURN_OK || context.is_null() {
@@ -590,12 +613,16 @@ impl Ffx {
             header: Header::of(QUERY_VERSIONS),
             create_kind: CREATE_UPSCALE,
             // (Linux's library, SDK 1.1.4's, has one version, and takes a device only of Direct3D's.)
-            device: if cfg!(windows) { (&raw mut backend.device).cast() } else { std::ptr::null_mut() },
+            device: if self.sdk24 { (&raw mut backend.device).cast() } else { std::ptr::null_mut() },
             count: &mut count,
             ids: std::ptr::null_mut(),
             names: std::ptr::null_mut(),
         };
-        query.header.next = &mut backend.header;
+        // SDK 2.4 already has the device above. Passing the same callback a second
+        // time in the chain would cause the Linux bridge to wrap it twice.
+        if !self.is_bridge() {
+            query.header.next = &mut backend.header;
+        }
         if unsafe { (self.query)(std::ptr::null_mut(), &mut query.header) } != RETURN_OK || count == 0 {
             return Vec::new();
         }
@@ -990,6 +1017,17 @@ pub(crate) struct Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "requires the installed Linux FSR 4 kit"]
+    fn linux_bridge_loads_the_sdk() {
+        let kits = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hd/kits");
+        let program = sb4_hd::fsr4_program(&kits).expect("run bash tools/fsr-linux/install-fsr4.sh");
+        let ffx = Ffx::load(&program, Generation::Four).expect("load the bridge and SDK");
+        assert!(ffx.is_bridge());
+        assert_eq!(ffx.generation(), Generation::Four);
+    }
 
     /// The structures FidelityFX reads are laid out as its headers lay them out (x64).
     #[test]

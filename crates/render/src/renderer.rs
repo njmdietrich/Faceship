@@ -6482,7 +6482,10 @@ impl Renderer {
     /// FSR 4 was asked for and is not what runs, the card or its driver having none: known once the first
     /// picture's upscaler was made.
     pub fn lacks_fsr4(&self) -> bool {
-        self.upscale.as_ref().and_then(|u| u.backend.lacks_four()) == Some(true)
+        self.upscale.as_ref().is_some_and(|u| {
+            u.backend.lacks_four() == Some(true)
+                || (self.settings.upscaler == sb4_settings::Upscaler::Fsr4 && matches!(u.backend, upscale::Backend::OwnFsr))
+        })
     }
 
     /// Apple's MetalFX can run here: a Mac whose MoltenVK hands over its Metal objects.
