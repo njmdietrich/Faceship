@@ -389,7 +389,8 @@ mod tests {
         std::fs::write(theirs.join("tex1_1x1_0000000000000002_6.png"), b"not a picture").unwrap();
         // So does one larger than a picture may be for its texture, or than the GPU holds:
         // neither is decoded.
-        sb4_hd::community::write_png(&theirs.join("tex1_1x1_0000000000000003_6.png"), 32, 32, &[50; 32 * 32 * 4]).unwrap();
+        let side = 2 * sb4_hd::community::MAX_SCALE;
+        sb4_hd::community::write_png(&theirs.join("tex1_1x1_0000000000000003_6.png"), side, side, &vec![50; (side * side * 4) as usize]).unwrap();
         let pack = Pack::scan(&theirs);
         let name = |texture: u64| sb4_hd::dolphin::TextureName { width: 1, height: 1, mipmapped: false, texture, tlut: None, format: 6 };
         let (broken, too_large) = (pack.find(&name(2)).unwrap(), pack.find(&name(3)).unwrap());
@@ -402,10 +403,10 @@ mod tests {
             assert!(load(Some(&built), Some(&pack), HdCopy::Community { file, content: Some(8), fall_back: true }, true).0.is_none());
             assert!(load(None, Some(&pack), HdCopy::Community { file, content: Some(7), fall_back: true }, true).0.is_none());
         }
-        // The 32x32 picture is fine for a texture of 2x2 on that GPU, and refused on one that
+        // The picture is at the scale limit for a 2x2 texture on that GPU, and refused on one that
         // holds 16 a side.
         let for_2x2 = Limits { original: Some((2, 2)), max_side: 4096 };
-        assert_eq!(super::load(None, Some(&pack), HdCopy::Community { file: too_large, content: None, fall_back: true }, true, &for_2x2).0.unwrap().width, 32);
+        assert_eq!(super::load(None, Some(&pack), HdCopy::Community { file: too_large, content: None, fall_back: true }, true, &for_2x2).0.unwrap().width, side);
         assert!(super::load(None, Some(&pack), HdCopy::Community { file: too_large, content: None, fall_back: true }, true, &Limits { max_side: 16, ..for_2x2 }).0.is_none());
         // What is not there leaves the original in place.
         assert!(load(Some(&built), Some(&pack), HdCopy::Built(8), true).0.is_none());
