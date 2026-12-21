@@ -32,12 +32,21 @@ mod unix {
 
     fn load() -> Result<Loaded, String> {
         let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(LIBRARY))).filter(|path| path.is_file());
+        // A build made in a container can ship an SDL whose dependencies (e.g.
+        // libsndio) are missing on the host. Try its system SDL before giving up.
+        if let Some(path) = beside {
+            match load_from(&path) {
+                Ok(loaded) => return Ok(loaded),
+                Err(e) => eprintln!("[sdl] {}: {e}. Trying the system SDL 3.", path.display()),
+            }
+        }
+        load_from(std::path::Path::new(LIBRARY))
+            .map_err(|e| format!("Cannot use system SDL 3 ({LIBRARY}: {e}). Check your distribution's SDL 3 package (libsdl3, SDL3)."))
+    }
+
+    fn load_from(path: &std::path::Path) -> Result<Loaded, String> {
         // SAFETY: SDL's constructors do nothing that could not be done at any time.
-        let library = match beside {
-            Some(path) => unsafe { libloading::Library::new(&path) }.map_err(|e| format!("{}: {e}", path.display()))?,
-            None => unsafe { libloading::Library::new(LIBRARY) }
-                .map_err(|e| format!("SDL 3 is not installed ({LIBRARY}: {e}); install your distribution's SDL 3 package (libsdl3, SDL3)"))?,
-        };
+        let library = unsafe { libloading::Library::new(path) }.map_err(|e| e.to_string())?;
         // SAFETY: both are declared as SDL's headers declare them.
         let get_version = unsafe { library.get::<unsafe extern "C" fn() -> c_int>(b"SDL_GetVersion\0") }.map_err(|e| format!("{LIBRARY} is not SDL 3: {e}"))?;
         let version = unsafe { get_version() };

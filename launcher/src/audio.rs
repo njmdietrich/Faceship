@@ -442,9 +442,23 @@ impl Audio {
                 }
             }
         }
+        #[cfg(any(windows, target_os = "macos"))]
         let Some((device, _)) = Audio::default_device() else {
             self.status = "No audio output device found".into();
             return;
+        };
+        // SDL can open the system default without a named device. Keep the actual
+        // loader or audio driver error if SDL could not even start.
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let device = match sb4_sdl::playback_devices() {
+            Ok(_) => sb4_sdl::DEFAULT_PLAYBACK,
+            Err(why) => {
+                if self.status != why {
+                    eprintln!("[audio] {why}");
+                }
+                self.status = why;
+                return;
+            }
         };
         self.status = match self.open_on(device) {
             Ok(name) if self.refused => format!("\"{}\" does not work; playing on {name}", self.requested),
